@@ -625,6 +625,7 @@ mod tests {
 
     #[test]
     fn test_check_ws() {
+        let _guard = crate::config::tests::CONFIG_STATE_TEST_LOCK.lock().unwrap();
         let options = Config::get_options();
         // enable websocket
         Config::set_option(keys::OPTION_ALLOW_WEBSOCKET.to_string(), "Y".to_string());
@@ -782,13 +783,13 @@ mod tests {
         assert_eq!(check_ws("example.com:21116"), "wss://example.com/ws/id");
         assert_eq!(check_ws("example.com:21117"), "wss://example.com/ws/relay");
         assert_eq!(check_ws("127.0.0.1:21116"), "ws://127.0.0.1:21118");
-        // with no rendezvous server set, the public fallback is not one of ours
+        // with no rendezvous server set, there is no fallback server and an unowned host keeps the default port
         Config::set_option("custom-rendezvous-server".to_string(), "".to_string());
         let fallback = Config::get_rendezvous_server();
-        let (fallback_host, _) = split_host_port(&fallback).unwrap();
+        assert!(fallback.is_empty());
         assert_eq!(
-            check_ws(&fallback),
-            format!("wss://{}/ws/id", fallback_host)
+            check_ws("rs-ny.rustdesk.com:21116"),
+            "wss://rs-ny.rustdesk.com/ws/id"
         );
         Config::set_options(options);
     }

@@ -113,7 +113,7 @@ const CHARS: &[char] = &[
     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];
+pub const RENDEZVOUS_SERVERS: &[&str] = &[];
 pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
@@ -1077,15 +1077,15 @@ impl Config {
             rendezvous_server = PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
         }
         if rendezvous_server.is_empty() {
-            rendezvous_server = CONFIG2.read().unwrap().rendezvous_server.clone();
+            let servers = Self::get_rendezvous_servers();
+            if !servers.is_empty() {
+                rendezvous_server = CONFIG2.read().unwrap().rendezvous_server.clone();
+                if rendezvous_server.is_empty() {
+                    rendezvous_server = servers.into_iter().next().unwrap_or_default();
+                }
+            }
         }
-        if rendezvous_server.is_empty() {
-            rendezvous_server = Self::get_rendezvous_servers()
-                .drain(..)
-                .next()
-                .unwrap_or_default();
-        }
-        if !rendezvous_server.contains(':') {
+        if !rendezvous_server.is_empty() && !rendezvous_server.contains(':') {
             rendezvous_server = format!("{rendezvous_server}:{RENDEZVOUS_PORT}");
         }
         rendezvous_server
@@ -2972,7 +2972,9 @@ pub fn is_disable_installation() -> bool {
 // flutter: flutter/lib/common.dart -> option2bool()
 // sciter: Does not have the function, but it should be kept the same.
 pub fn option2bool(option: &str, value: &str) -> bool {
-    if option.starts_with("enable-") {
+    if option == "enable-check-update" {
+        value == "Y"
+    } else if option.starts_with("enable-") {
         value != "N"
     } else if option.starts_with("allow-")
         || option == "stop-service"
@@ -3087,10 +3089,10 @@ impl Status {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{permanent_password::PERMANENT_PASSWORD_ENC_VERSION, *};
 
-    static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static CONFIG_STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct ConfigStateTestGuard {
         original_config: Config,
@@ -3880,5 +3882,55 @@ mod tests {
             UserDefaultConfig::default().get(keys::OPTION_KEYBOARD_MODE),
             "map"
         );
+    }
+
+    #[test]
+    fn default_rendezvous_server_and_check_update_disabled() {
+        assert!(RENDEZVOUS_SERVERS.is_empty());
+        assert!(!option2bool("enable-check-update", ""));
+        assert!(!option2bool("enable-check-update", "N"));
+        assert!(option2bool("enable-check-update", "Y"));
+        assert!(option2bool("enable-audio", ""));
+
+        struct Config2StateGuard {
+            orig_config2: Config2,
+            orig_exe: String,
+            orig_prod: String,
+            orig_default: HashMap<String, String>,
+            orig_overwrite: HashMap<String, String>,
+        }
+
+        impl Drop for Config2StateGuard {
+            fn drop(&mut self) {
+                *CONFIG2.write().unwrap() = self.orig_config2.clone();
+                *EXE_RENDEZVOUS_SERVER.write().unwrap() = self.orig_exe.clone();
+                *PROD_RENDEZVOUS_SERVER.write().unwrap() = self.orig_prod.clone();
+                *DEFAULT_SETTINGS.write().unwrap() = self.orig_default.clone();
+                *OVERWRITE_SETTINGS.write().unwrap() = self.orig_overwrite.clone();
+            }
+        }
+
+        with_config_and_hard_settings(Config::default(), HashMap::new(), || {
+            let _guard2 = Config2StateGuard {
+                orig_config2: CONFIG2.read().unwrap().clone(),
+                orig_exe: EXE_RENDEZVOUS_SERVER.read().unwrap().clone(),
+                orig_prod: PROD_RENDEZVOUS_SERVER.read().unwrap().clone(),
+                orig_default: DEFAULT_SETTINGS.read().unwrap().clone(),
+                orig_overwrite: OVERWRITE_SETTINGS.read().unwrap().clone(),
+            };
+            *EXE_RENDEZVOUS_SERVER.write().unwrap() = String::new();
+            *PROD_RENDEZVOUS_SERVER.write().unwrap() = String::new();
+            DEFAULT_SETTINGS.write().unwrap().clear();
+            OVERWRITE_SETTINGS.write().unwrap().clear();
+            {
+                let mut c2 = CONFIG2.write().unwrap();
+                c2.options.clear();
+                c2.serial = 0;
+                c2.rendezvous_server = "rs-ny.rustdesk.com".to_owned();
+            }
+
+            assert_eq!(Config::get_rendezvous_server(), "");
+            assert!(Config::get_rendezvous_servers().is_empty());
+        });
     }
 }
